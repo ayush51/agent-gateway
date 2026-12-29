@@ -25,7 +25,7 @@ services:
   # Runs once and exits. Only this service holds the migrator password.
   migrate:
     build: .
-    command: python db/migrate.py
+    command: python -m db.migrate
     environment:
       DB_HOST: db
       DB_PORT: "5432"
@@ -34,6 +34,52 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # One-shot: users, tickets and the document ingestion jobs. Safe to run again.
+  seed:
+    build: .
+    command: python -m db.seed
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build: .
+    command: python -m gateway.worker
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD}
+      EMBEDDER: ${EMBEDDER:-fake}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      WORKER_DELAY_SECONDS: ${WORKER_DELAY_SECONDS:-0}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  gateway:
+    build: .
+    command: python -m gateway.server --http
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      HOST: 0.0.0.0
+      PORT: "8000"
+      GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD}
+      TOKEN_SECRET: ${TOKEN_SECRET}
+      EMBEDDER: ${EMBEDDER:-fake}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
 volumes:
   pgdata:

@@ -29,7 +29,7 @@ def test_server_exposes_only_the_known_tools():
         async with Client(mcp) as client:
             return {t.name for t in (await client.list_tools()).tools}
     # Adding a tool fails this test, which forces a deliberate review.
-    assert anyio.run(run) == {"search_documents", "get_ticket"}
+    assert anyio.run(run) == {"search_documents", "get_ticket", "update_ticket"}
 
 
 def test_no_tool_accepts_an_identity_argument():

@@ -45,11 +45,14 @@ def main() -> None:
         seed_reference(conn)
         queued = 0
         for doc in documents():
-            conn.execute(
-                "INSERT INTO jobs (kind, payload) VALUES ('ingest_document', %s)",
-                (json.dumps(doc),),
+            cur = conn.execute(
+                "INSERT INTO jobs (kind, payload) SELECT 'ingest_document', %s::jsonb "
+                "WHERE NOT EXISTS (SELECT 1 FROM documents WHERE id = %s) "
+                "AND NOT EXISTS (SELECT 1 FROM jobs WHERE kind = 'ingest_document' "
+                "AND payload->>'id' = %s AND status IN ('queued', 'running'))",
+                (json.dumps(doc), doc["id"], doc["id"]),
             )
-            queued += 1
+            queued += cur.rowcount
     print(f"seeded {len(USERS)} users, {len(tickets())} tickets, queued {queued} documents")
 
 

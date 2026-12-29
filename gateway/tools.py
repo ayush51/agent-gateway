@@ -64,4 +64,40 @@ def get_ticket(conn, embedder, ticket_id: str):
     return ticket, Cost()
 
 
-IMPLEMENTATIONS = {"search_documents": search_documents, "get_ticket": get_ticket}
+STATUSES = {"open", "pending", "resolved"}
+
+
+def update_ticket(conn, embedder, ticket_id: str, kind: str, value: str):
+    """Risky tool. It never changes the ticket: it files a proposal that a human decides."""
+    if not isinstance(ticket_id, str) or not 1 <= len(ticket_id) <= 32:
+        raise ToolError("ticket_id must be 1 to 32 characters")
+    if kind not in ("set_status", "add_reply"):
+        raise ToolError("kind must be set_status or add_reply")
+    if not isinstance(value, str):
+        raise ToolError("value must be text")
+    if kind == "set_status" and value not in STATUSES:
+        raise ToolError("status must be open, pending or resolved")
+    if kind == "add_reply" and not 1 <= len(value.strip()) <= 2000:
+        raise ToolError("reply must be 1 to 2000 characters")
+    row = conn.execute("SELECT version FROM tickets WHERE id = %s", (ticket_id,)).fetchone()
+    if row is None:
+        raise ToolError("Ticket not found")
+    # requested_by comes from the database session, never from an argument.
+    pid = conn.execute(
+        "INSERT INTO proposals (ticket_id, ticket_version, kind, value, requested_by) "
+        "VALUES (%s, %s, %s, %s, app_user()) RETURNING id",
+        (ticket_id, row[0], kind, value),
+    ).fetchone()[0]
+    result = {
+        "proposal_id": pid,
+        "status": "pending_approval",
+        "message": "Nothing has changed yet. A human must approve this proposal first.",
+    }
+    return result, Cost(detail={"proposal_id": pid, "ticket_id": ticket_id, "kind": kind})
+
+
+IMPLEMENTATIONS = {
+    "search_documents": search_documents,
+    "get_ticket": get_ticket,
+    "update_ticket": update_ticket,
+}
