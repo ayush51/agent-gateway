@@ -1,19 +1,16 @@
 """Apply db/migrations/*.sql in order, once each, as the migrator role."""
 
-import os
 import pathlib
 
 import psycopg
+
+from gateway.config import conninfo
 
 MIGRATIONS = pathlib.Path(__file__).parent / "migrations"
 
 
 def dsn() -> str:
-    return (
-        f"host={os.environ.get('DB_HOST', 'localhost')} port={os.environ.get('DB_PORT', '5433')} "
-        f"dbname={os.environ.get('POSTGRES_DB', 'agent_gateway')} user=migrator "
-        f"password={os.environ['MIGRATOR_DB_PASSWORD']}"
-    )
+    return conninfo("migrator")
 
 
 def main() -> None:

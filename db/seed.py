@@ -9,7 +9,7 @@ import json
 import psycopg
 
 from db.migrate import dsn
-from db.seed_data import ROLES, USERS, documents, tickets
+from db.seed_data import ROLES, TOOL_GRANTS, USERS, documents, tickets
 
 
 def seed_reference(conn) -> None:
@@ -23,6 +23,11 @@ def seed_reference(conn) -> None:
         for role in roles:
             conn.execute(
                 "INSERT INTO user_roles VALUES (%s, %s) ON CONFLICT DO NOTHING", (uid, role)
+            )
+    for role, tools in TOOL_GRANTS.items():
+        for tool in tools:
+            conn.execute(
+                "INSERT INTO tool_grants VALUES (%s, %s) ON CONFLICT DO NOTHING", (role, tool)
             )
     for t in tickets():
         conn.execute(

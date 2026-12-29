@@ -1,46 +1,17 @@
 """Shared test setup. Tests run against the Compose Postgres (docker compose up -d db migrate)."""
 
-import os
-import pathlib
-
 import psycopg
 import pytest
 
 from db.seed import seed_reference
 from db.seed_data import documents
+from gateway.config import conninfo
 from gateway.embed import FakeEmbedder
 from gateway.ingest import ingest_document
 
 
-def _load_env() -> None:
-    env = pathlib.Path(__file__).parent.parent / ".env"
-    for line in env.read_text().splitlines() if env.exists() else []:
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
-
-
-_load_env()
-
-ROLE_PASSWORD_VARS = {
-    "migrator": "MIGRATOR_DB_PASSWORD",
-    "gateway": "GATEWAY_DB_PASSWORD",
-    "worker": "WORKER_DB_PASSWORD",
-    "approver": "APPROVER_DB_PASSWORD",
-    "admin": "ADMIN_DB_PASSWORD",
-    "dashboard_ro": "DASHBOARD_DB_PASSWORD",
-}
-
-
 def connect(role: str, **kw) -> psycopg.Connection:
-    return psycopg.connect(
-        host=os.environ.get("DB_HOST", "localhost"),
-        port=os.environ.get("DB_PORT", "5433"),
-        dbname=os.environ.get("POSTGRES_DB", "agent_gateway"),
-        user=role,
-        password=os.environ[ROLE_PASSWORD_VARS[role]],
-        **kw,
-    )
+    return psycopg.connect(conninfo(role), **kw)
 
 
 def as_user(conn: psycopg.Connection, user_id: str) -> None:

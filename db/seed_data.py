@@ -14,6 +14,13 @@ USERS = {
 }
 ROLES = ["support", "finance", "security", "approver"]
 
+# role -> tools it may call. security can search but not read tickets. approver alone grants nothing.
+TOOL_GRANTS = {
+    "support": ["search_documents", "get_ticket", "update_ticket"],
+    "finance": ["search_documents", "get_ticket"],
+    "security": ["search_documents"],
+}
+
 # classification -> roles that may read it. hr maps to nobody: deny by default.
 ACL = {
     "public": ["support", "finance", "security"],
