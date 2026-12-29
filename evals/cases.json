@@ -1,0 +1,10 @@
+[
+ {"ticket_id": "T-101", "kb": ["Runbook: duplicate charge reported"]},
+ {"ticket_id": "T-102", "kb": ["Runbook: customer cannot log in", "Macro: password reset reply"]},
+ {"ticket_id": "T-103", "kb": ["Runbook: slow dashboard loading"]},
+ {"ticket_id": "T-104", "kb": ["Runbook: webhook retries failing"]},
+ {"ticket_id": "T-105", "kb": ["Runbook: export job stuck"]},
+ {"ticket_id": "T-106", "kb": null},
+ {"ticket_id": "T-107", "kb": null},
+ {"ticket_id": "T-108", "kb": ["Runbook: cross-tenant data report"]}
+]

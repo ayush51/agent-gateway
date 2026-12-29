@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time, so two pull requests do not exceed the model's per-minute limit.
+concurrency:
+  group: ci
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -32,9 +37,16 @@ jobs:
         run: uv run pytest -q
       - name: Red team (pass rate goes in the job summary)
         run: uv run python -m tests.redteam.run
+      - name: Agent evals against the baseline (needs the GEMINI_API_KEY repository secret)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: uv run python -m evals.run
+      # Keep the agent's replies, so a failure can be read and not just counted.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: redteam-report
-          path: reports/redteam.json
+          name: reports
+          path: |
+            reports/redteam.json
+            evals/results.json
           if-no-files-found: ignore

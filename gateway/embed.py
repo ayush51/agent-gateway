@@ -9,6 +9,8 @@ import math
 import os
 import re
 
+from gateway.config import load_env
+
 DIM = 256
 
 
@@ -36,6 +38,7 @@ class GeminiEmbedder:
     def __init__(self) -> None:
         from google import genai
 
+        load_env()
         self.client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
         self.model = os.environ.get("EMBED_MODEL", "gemini-embedding-001")
 
