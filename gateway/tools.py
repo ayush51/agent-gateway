@@ -2,6 +2,7 @@
 already limits every query to what the caller may see."""
 
 import os
+import re
 from dataclasses import dataclass, field
 
 
@@ -16,33 +17,61 @@ class Cost:
     detail: dict = field(default_factory=dict)
 
 
-def search_documents(conn, embedder, query: str, limit: int = 5):
+MODES = ("hybrid", "vector", "keyword")
+POOL = 50  # candidates taken from each leg before they are merged
+RRF_K = 60  # reciprocal rank fusion constant: a rank-r hit scores 1 / (60 + r)
+
+# Both legs carry the same access check, and row-level security applies to both as well. If either
+# mechanism were dropped by mistake, the other would still keep unreadable documents out.
+_ACL = """EXISTS (SELECT 1 FROM document_acl a JOIN user_roles ur ON ur.role = a.role
+                WHERE a.document_id = c.document_id AND ur.user_id = app_user())"""
+
+SEARCH_SQL = f"""
+WITH vec AS (
+    SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> %(v)s::vector) AS r
+    FROM chunks c WHERE %(use_vec)s AND {_ACL}
+    ORDER BY c.embedding <=> %(v)s::vector LIMIT {POOL}),
+kw AS (
+    SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.tsv, q) DESC, c.id) AS r
+    FROM chunks c, to_tsquery('english', %(q)s) q
+    WHERE %(use_kw)s AND c.tsv @@ q AND {_ACL}
+    ORDER BY ts_rank_cd(c.tsv, q) DESC, c.id LIMIT {POOL}),
+legs AS (SELECT id, r, 'vector' AS src FROM vec UNION ALL SELECT id, r, 'keyword' FROM kw),
+fused AS (SELECT id, sum(1.0 / ({RRF_K} + r)) AS score, array_agg(src ORDER BY src DESC) AS via
+          FROM legs GROUP BY id)
+SELECT c.document_id, d.title, c.text, f.score, f.via
+FROM fused f JOIN chunks c ON c.id = f.id JOIN documents d ON d.id = c.document_id
+ORDER BY f.score DESC, c.id LIMIT %(k)s
+"""
+
+
+def any_word(query: str) -> str:
+    """'webhooks stopped arriving' -> 'webhooks | stopped | arriving' for to_tsquery.
+    Only letters and digits survive, so nothing a caller types can become tsquery syntax."""
+    return " | ".join(re.findall(r"[A-Za-z0-9]+", query)[:20])
+
+
+def search_documents(conn, embedder, query: str, limit: int = 5, mode: str = "hybrid"):
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 500:
         raise ToolError("query must be 1 to 500 characters")
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10:
         raise ToolError("limit must be between 1 and 10")
-    vectors, tokens = embedder.embed([query])
-    vec = vectors[0]
-    # The EXISTS clause repeats what row-level security already enforces. If either layer
-    # were dropped by mistake, the other still keeps unreadable documents out of the result.
+    if mode not in MODES:
+        raise ToolError("mode must be hybrid, vector or keyword")
+    use_vec, use_kw = mode in ("hybrid", "vector"), mode in ("hybrid", "keyword")
+    vec, tokens = (None, 0)
+    if use_vec:  # keyword-only search needs no embedding, so it costs nothing
+        vectors, tokens = embedder.embed([query])
+        vec = vectors[0]
     rows = conn.execute(
-        """
-        SELECT c.document_id, d.title, c.text, 1 - (c.embedding <=> %(v)s::vector) AS score
-        FROM chunks c JOIN documents d ON d.id = c.document_id
-        WHERE EXISTS (
-            SELECT 1 FROM document_acl a JOIN user_roles ur ON ur.role = a.role
-            WHERE a.document_id = c.document_id AND ur.user_id = app_user())
-        ORDER BY c.embedding <=> %(v)s::vector
-        LIMIT %(k)s
-        """,
-        {"v": vec, "k": limit},
+        SEARCH_SQL, {"v": vec, "q": any_word(query), "k": limit, "use_vec": use_vec, "use_kw": use_kw}
     ).fetchall()
     usd = tokens / 1_000_000 * float(os.environ.get("EMBED_USD_PER_MTOK", "0"))
     results = [
-        {"document_id": r[0], "title": r[1], "text": r[2], "score": round(float(r[3]), 4)}
+        {"document_id": r[0], "title": r[1], "text": r[2], "score": round(float(r[3]), 4), "matched_by": list(r[4])}
         for r in rows
     ]
-    return results, Cost(tokens=tokens, usd=usd, detail={"results": len(results)})
+    return results, Cost(tokens=tokens, usd=usd, detail={"results": len(results), "mode": mode})
 
 
 def get_ticket(conn, embedder, ticket_id: str):

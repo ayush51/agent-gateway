@@ -88,7 +88,7 @@ def base_url():
         port = s.getsockname()[1]
     proc = subprocess.Popen([sys.executable, "-m", "dashboard.server"], env={**os.environ, "PORT": str(port)},
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(100):
+    for _ in range(300):  # up to 30 s: right after a full rebuild the machine is busy
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
             break
