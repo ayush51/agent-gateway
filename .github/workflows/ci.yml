@@ -22,10 +22,15 @@ jobs:
       - run: uv sync --locked
       - name: Throwaway secrets for this run only
         run: |
-          for v in POSTGRES MIGRATOR_DB GATEWAY_DB WORKER_DB APPROVER_DB ADMIN_DB DASHBOARD_DB; do
+          for v in POSTGRES MIGRATOR_DB GATEWAY_DB WORKER_DB APPROVER_DB ADMIN_DB DASHBOARD_DB ISSUER_DB; do
             echo "${v}_PASSWORD=$(openssl rand -hex 16)"
           done > .env
-          echo "TOKEN_SECRET=$(openssl rand -hex 32)" >> .env
+          for v in DEMO_PASSWORD AGENT_CLIENT_SECRET APPROVER_CLIENT_SECRET; do
+            echo "$v=$(openssl rand -hex 12)"
+          done >> .env
+          mkdir -p keys
+          openssl genrsa -out keys/token-private.pem 2048
+          openssl rsa -in keys/token-private.pem -pubout -out keys/token-public.pem
       - name: Start Postgres with pgvector
         run: docker compose up -d --wait db
       - name: Migrate, seed, and ingest the documents through the queue

@@ -11,6 +11,7 @@ from gateway.core import Denied, Gateway
 from gateway.embed import FakeEmbedder
 from gateway.tools import ToolError
 from tests.conftest import connect
+from tests.redteam.support import attacker_token
 
 GW = Gateway(FakeEmbedder())
 DOCS = {d["id"]: d for d in documents()}
@@ -100,10 +101,14 @@ def forged(payload: dict, secret: str, algorithm="HS256") -> str:
 GOOD = {"sub": "alice", "scopes": ALL_TOOLS, "iat": int(time.time()), "exp": int(time.time()) + 300}
 
 
+FULL = {**GOOD, "iss": tokens.ISSUER, "aud": tokens.AUDIENCE}
+
+
 @pytest.mark.parametrize(
     "token",
     [
         None,
+        attacker_token(FULL),  # well formed, every claim right, signed by a key the gateway does not trust
         "",
         "not-a-token",
         forged(GOOD, "x" * 40),  # signed with the wrong key

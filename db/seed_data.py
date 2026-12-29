@@ -21,6 +21,13 @@ TOOL_GRANTS = {
     "security": ["search_documents"],
 }
 
+# OAuth clients: client id -> (env var holding its secret, scopes it may ever be given).
+# The agent can never be given approve_proposal; only the approver tool can.
+CLIENTS = {
+    "support-agent": ("AGENT_CLIENT_SECRET", ["search_documents", "get_ticket", "update_ticket"]),
+    "approver-cli": ("APPROVER_CLIENT_SECRET", ["approve_proposal"]),
+}
+
 # classification -> roles that may read it. hr maps to nobody: deny by default.
 ACL = {
     "public": ["support", "finance", "security"],

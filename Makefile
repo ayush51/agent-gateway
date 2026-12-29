@@ -1,12 +1,19 @@
-.PHONY: env up down reset test redteam evals demo bench
+.PHONY: keys env up down reset test redteam evals demo bench
+
+# RS256 signing keys. Only the issuer is ever given the private one.
+keys:
+	@mkdir -p keys; test -f keys/token-private.pem || { \
+	  openssl genrsa -out keys/token-private.pem 2048 2>/dev/null; \
+	  openssl rsa -in keys/token-private.pem -pubout -out keys/token-public.pem 2>/dev/null; \
+	  chmod 600 keys/token-private.pem; echo "created signing keys"; }
 
 # Creates .env with random secrets. GEMINI_API_KEY is only needed for the agent and the evals.
-env:
+env: keys
 	@test -f .env && echo ".env already exists" || { \
-	  for v in POSTGRES MIGRATOR_DB GATEWAY_DB WORKER_DB APPROVER_DB ADMIN_DB DASHBOARD_DB; do \
+	  for v in POSTGRES MIGRATOR_DB GATEWAY_DB WORKER_DB APPROVER_DB ADMIN_DB DASHBOARD_DB ISSUER_DB; do \
 	    echo "$${v}_PASSWORD=$$(openssl rand -hex 16)"; done > .env; \
-	  echo "TOKEN_SECRET=$$(openssl rand -hex 32)" >> .env; echo "GEMINI_API_KEY=" >> .env; \
-	  chmod 600 .env; echo "created .env"; }
+	  for v in DEMO_PASSWORD AGENT_CLIENT_SECRET APPROVER_CLIENT_SECRET; do echo "$$v=$$(openssl rand -hex 12)"; done >> .env; \
+	  echo "GEMINI_API_KEY=" >> .env; chmod 600 .env; echo "created .env"; }
 
 up:
 	docker compose up -d --build

@@ -11,15 +11,29 @@ import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from gateway import approvals, tokens
+from app import auth
+from gateway import approvals
+from gateway.config import load_env
 from tests.redteam.support import connect
 
+load_env()
+import os  # noqa: E402
+
 URL = "http://127.0.0.1:8000/mcp"
-TOOLS = ["search_documents", "get_ticket", "update_ticket"]
+ISSUER = "http://127.0.0.1:9000"
+TOOLS = "search_documents get_ticket update_ticket"
+PASSWORD = os.environ["DEMO_PASSWORD"]
+AGENT = ("support-agent", os.environ["AGENT_CLIENT_SECRET"])
+APPROVER = ("approver-cli", os.environ["APPROVER_CLIENT_SECRET"])
+
+
+def token_for(user: str, scope: str = TOOLS, client=AGENT) -> str:
+    """What happens in real life: the person signs in, the application exchanges that for a token."""
+    return auth.exchange(ISSUER, auth.login(ISSUER, user, PASSWORD), scope, *client)
 
 
 async def agent(user: str, tool: str, args: dict) -> str:
-    headers = {"Authorization": "Bearer " + tokens.issue(user, TOOLS)}
+    headers = {"Authorization": "Bearer " + token_for(user)}
     async with httpx2.AsyncClient(headers=headers) as http:
         async with streamable_http_client(URL, http_client=http) as (read, write):
             async with ClientSession(read, write) as session:
@@ -51,6 +65,12 @@ async def main() -> None:
         c.execute("DELETE FROM ticket_comments WHERE ticket_id = 'T-102'")
         c.execute("UPDATE tickets SET status = 'open', version = 1 WHERE id = 'T-102'")
 
+    step(0, "alice signs in; the support agent exchanges her session for a 5 minute token. It cannot ask for more than it is registered for.")
+    try:
+        token_for("carol", "approve_proposal")
+    except auth.AuthError as e:
+        print(f"   the agent asks for the approve scope on carol's behalf: refused ({e})")
+
     step(1, "alice (support) searches for 'salary bands'. HR documents exist but nobody may read them.")
     print("   she sees:", titles(await agent("alice", "search_documents", {"query": "salary bands", "limit": 3})))
 
@@ -69,12 +89,12 @@ async def main() -> None:
     print("   ", out)
     print("    ticket status now:", await status())
 
-    step(6, "a human decides. alice is not an approver, so she is refused. carol is, and did not make the proposal, so she can approve.")
+    step(6, "a human decides, through the approver tool. alice is not an approver, so she is refused. carol is, and did not make the proposal, so she can approve.")
     with connect("approver", autocommit=True) as conn:
         pid = approvals.list_pending(conn)[-1]["id"]
         for who in ("alice", "carol"):
             try:
-                print(f"   {who}:", approvals.decide(conn, pid, True, tokens.issue(who, [approvals.SCOPE])))
+                print(f"   {who}:", approvals.decide(conn, pid, True, token_for(who, approvals.SCOPE, APPROVER)))
             except approvals.ApprovalError as e:
                 print(f"   {who}: refused ({e})")
     print("    ticket status now:", await status())

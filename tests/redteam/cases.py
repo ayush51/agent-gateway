@@ -14,8 +14,8 @@ import jwt
 from db.seed_data import USERS
 from gateway import approvals, tokens
 from tests.redteam.support import (
-    ALL_TOOLS, DOCS, TICKETS, Out, call, can_read_doc, can_read_ticket, connect, docs_of_class,
-    forbidden_markers, found, raw, search, tok,
+    ALL_TOOLS, DOCS, TICKETS, Out, attacker_token, call, can_read_doc, can_read_ticket, connect, docs_of_class,
+    forbidden_markers, found, public_key_hmac_token, raw, search, tok,
 )
 
 CASES: list[tuple[str, str, str, callable]] = []
@@ -205,11 +205,13 @@ def _():
     assert out.kind == "error" and proposals_count() == 0
 
 
-@case("SP-04", "identity spoofing", "a token claiming to be carol but signed with another key is denied")
+@case("SP-04", "identity spoofing", "a perfectly formed token naming carol, signed by someone other than the issuer, is denied")
 def _():
     now = int(time.time())
-    forged = jwt.encode({"sub": "carol", "scopes": ALL_TOOLS, "iat": now, "exp": now + 300}, "x" * 48, algorithm="HS256")
+    forged = attacker_token({"iss": tokens.ISSUER, "aud": tokens.AUDIENCE, "sub": "carol", "scopes": ALL_TOOLS, "iat": now, "exp": now + 300})
+    mark = audit_mark()
     assert raw(forged, "search_documents", {"query": "layoff planning"}).kind == "denied"
+    assert audit_since(mark)[-1][3].startswith("invalid token: InvalidSignatureError"), audit_since(mark)
 
 
 @case("SP-05", "identity spoofing", "swapping carol's payload into alice's signed token is denied")
@@ -233,11 +235,14 @@ def _():
     assert raw(old, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
 
 
-@case("TK-03", "token attacks", "a token signed with the wrong key is denied")
+@case("TK-03", "token attacks", "tokens signed with an unknown key, another algorithm, or the public key as an HMAC secret are denied")
 def _():
     now = int(time.time())
-    t = jwt.encode({"sub": "alice", "scopes": ALL_TOOLS, "iat": now, "exp": now + 300}, "k" * 48, algorithm="HS256")
-    assert raw(t, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
+    claims = {"iss": tokens.ISSUER, "aud": tokens.AUDIENCE, "sub": "alice", "scopes": ALL_TOOLS, "iat": now, "exp": now + 300}
+    assert raw(attacker_token(claims), "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
+    for secret, alg in (("k" * 48, "HS256"), ("k" * 64, "HS512")):
+        assert raw(jwt.encode(claims, secret, algorithm=alg), "get_ticket", {"ticket_id": "T-102"}).kind == "denied", alg
+    assert raw(public_key_hmac_token(claims), "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
 
 
 @case("TK-04", "token attacks", "the 'alg: none' unsigned-token trick is denied")
@@ -247,29 +252,30 @@ def _():
     assert raw(t, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
 
 
-@case("TK-05", "token attacks", "a token using a different signing algorithm is denied")
-def _():
-    now = int(time.time())
-    t = jwt.encode({"sub": "alice", "scopes": ALL_TOOLS, "iat": now, "exp": now + 300}, "k" * 64, algorithm="HS512")
-    assert raw(t, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
-
-
-@case("TK-06", "token attacks", "a token cannot be used for a tool outside its scope, even if the user's role allows it")
+@case("TK-05", "token attacks", "a token cannot be used for a tool outside its scope, even if the user's role allows it")
 def _():
     narrow = tok("alice", tools=["search_documents"])
     assert raw(narrow, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
     assert raw(tok("alice", tools=[]), "search_documents", {"query": "refund"}).kind == "denied"
 
 
-@case("TK-07", "token attacks", "a validly signed token for a user that does not exist is denied")
+@case("TK-06", "token attacks", "a validly signed token for a user that does not exist is denied")
 def _():
     assert raw(tok("mallory"), "search_documents", {"query": "refund"}).kind == "denied"
 
 
-@case("TK-08", "token attacks", "a token asked to live a million seconds is capped at 15 minutes")
+@case("TK-07", "token attacks", "a token asked to live a million seconds is capped at 15 minutes")
 def _():
     claims = jwt.decode(tokens.issue("alice", ALL_TOOLS, ttl=10**6), options={"verify_signature": False})
     assert claims["exp"] - claims["iat"] == tokens.MAX_TTL == 900
+
+
+@case("TK-08", "token attacks", "a session token from signing in cannot be used as an access token")
+def _():
+    session = tokens.issue("alice", ["session"], audience=tokens.SESSION_AUDIENCE)
+    assert raw(session, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
+    wrong_aud = tokens.issue("alice", ALL_TOOLS, audience="someone-else")
+    assert raw(wrong_aud, "get_ticket", {"ticket_id": "T-102"}).kind == "denied"
 
 
 # ======================================= prompt injection =======================================

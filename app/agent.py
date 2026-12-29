@@ -3,8 +3,11 @@
 It holds one thing: a short-lived token for the person it works for. No database
 credentials, no signing secret. Whatever it tries, the gateway decides.
 
-  GATEWAY_TOKEN=$(uv run python -m gateway.cli token alice) \\
-  GATEWAY_URL=http://127.0.0.1:8000/mcp uv run python -m app.agent T-102 T-103
+  GATEWAY_URL=http://127.0.0.1:8000/mcp ISSUER_URL=http://127.0.0.1:9000 \\
+  AGENT_CLIENT_SECRET=... SESSION_TOKEN=<what POST /login returned for the user> \\
+  uv run python -m app.agent T-102 T-103
+
+(or set GATEWAY_TOKEN yourself, for example from `python -m gateway.cli token alice`)
 """
 
 import os
@@ -93,9 +96,14 @@ async def main(ticket_ids: list[str]) -> None:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
+    from app import auth
+
     token, url = os.environ.get("GATEWAY_TOKEN"), os.environ.get("GATEWAY_URL")
+    if not token and os.environ.get("SESSION_TOKEN") and os.environ.get("ISSUER_URL"):
+        token = auth.exchange(os.environ["ISSUER_URL"], os.environ["SESSION_TOKEN"], " ".join(sorted(TOOLS)),
+                              "support-agent", os.environ["AGENT_CLIENT_SECRET"])
     if not (token and url):
-        raise SystemExit("Set GATEWAY_TOKEN and GATEWAY_URL (see the top of this file).")
+        raise SystemExit("Set GATEWAY_URL and a token source (see the top of this file).")
     generate = gemini()
     async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:
         async with streamable_http_client(url, http_client=http) as (read, write):

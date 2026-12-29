@@ -11,6 +11,7 @@ services:
       APPROVER_DB_PASSWORD: ${APPROVER_DB_PASSWORD}
       ADMIN_DB_PASSWORD: ${ADMIN_DB_PASSWORD}
       DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD}
+      ISSUER_DB_PASSWORD: ${ISSUER_DB_PASSWORD}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
@@ -43,6 +44,9 @@ services:
       DB_HOST: db
       DB_PORT: "5432"
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+      DEMO_PASSWORD: ${DEMO_PASSWORD}
+      AGENT_CLIENT_SECRET: ${AGENT_CLIENT_SECRET}
+      APPROVER_CLIENT_SECRET: ${APPROVER_CLIENT_SECRET}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -71,11 +75,35 @@ services:
       HOST: 0.0.0.0
       PORT: "8000"
       GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD}
-      TOKEN_SECRET: ${TOKEN_SECRET}
+      TOKEN_PUBLIC_KEY_FILE: /run/keys/token-public.pem   # verify only: this service cannot sign
       EMBEDDER: ${EMBEDDER:-fake}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ./keys/token-public.pem:/run/keys/token-public.pem:ro
     ports:
       - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # The only service that holds the private key. No login page: it exposes /login and /token only.
+  issuer:
+    build: .
+    command: python -m issuer.server
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      HOST: 0.0.0.0
+      PORT: "9000"
+      ISSUER_DB_PASSWORD: ${ISSUER_DB_PASSWORD}
+      TOKEN_PRIVATE_KEY_FILE: /run/keys/token-private.pem
+      TOKEN_PUBLIC_KEY_FILE: /run/keys/token-public.pem
+    volumes:
+      - ./keys/token-private.pem:/run/keys/token-private.pem:ro
+      - ./keys/token-public.pem:/run/keys/token-public.pem:ro
+    ports:
+      - "127.0.0.1:9000:9000"
     depends_on:
       migrate:
         condition: service_completed_successfully

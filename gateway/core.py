@@ -55,18 +55,22 @@ class Gateway:
                     else:
                         audit.record_in(
                             conn, claims.user, tool, True, "", ms(), cost.tokens, cost.usd,
-                            cost.detail,
+                            {**cost.detail, **_via(claims)},
                         )
                         return result
         except Exception as e:  # unexpected: audit it, tell the caller nothing specific
             log.exception("tool %s failed", tool)
-            audit.record(claims.user, tool, False, f"internal error: {type(e).__name__}", ms())
+            audit.record(claims.user, tool, False, f"internal error: {type(e).__name__}", ms(), detail=_via(claims))
             raise RuntimeError("Internal error.") from None
         if reason is not None:
-            audit.record(claims.user, tool, False, reason, ms())
+            audit.record(claims.user, tool, False, reason, ms(), detail=_via(claims))
             raise Denied()
-        audit.record(claims.user, tool, True, f"tool error: {error}", ms(), detail={"error": error})
+        audit.record(claims.user, tool, True, f"tool error: {error}", ms(), detail={"error": error, **_via(claims)})
         raise ToolError(error)
+
+
+def _via(claims) -> dict:
+    return {"client": claims.client} if claims.client else {}
 
 
 def _missing():

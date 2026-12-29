@@ -1,0 +1,114 @@
+"""The token issuer: the only component that can sign tokens.
+
+  POST /login   username, password            -> a session token (10 minutes, only good here)
+  POST /token   RFC 8693 token exchange       -> an access token for the gateway (5 minutes)
+
+A client (the support agent) proves who it is with its own secret AND presents a session token
+from a user who signed in. It gets back a token for that user, limited to the scopes the client
+is registered for. So the agent can never act for a user who did not hand it a session, and can
+never obtain a scope, like approving proposals, that it was not registered for.
+"""
+
+import os
+import time
+from urllib.parse import parse_qs
+
+import psycopg
+import uvicorn
+from psycopg.types.json import Jsonb
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from gateway import tokens
+from gateway.config import conninfo
+from issuer import hashing
+
+SESSION_TTL = 600
+EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
+MAX_BODY = 8192
+NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}  # RFC 6749 for token responses
+
+
+def _db():
+    return psycopg.connect(conninfo("issuer"), autocommit=True)
+
+
+def _audit(conn, user, tool, allowed, reason, started, detail) -> None:
+    conn.execute(
+        "INSERT INTO audit_log (user_id, tool, allowed, reason, latency_ms, detail) VALUES (%s, %s, %s, %s, %s, %s)",
+        (user, tool, allowed, reason, round((time.perf_counter() - started) * 1000, 2), Jsonb(detail)),
+    )
+
+
+def _error(code: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": code}, status_code=status, headers=NO_STORE)  # a code, never a reason
+
+
+async def _form(request: Request) -> dict[str, str] | None:
+    body = await request.body()
+    if len(body) > MAX_BODY:
+        return None
+    return {k: v[0] for k, v in parse_qs(body.decode(errors="replace")).items()}
+
+
+async def login(request: Request):
+    started, form = time.perf_counter(), await _form(request)
+    if form is None:
+        return _error("invalid_request", 413)
+    user, password = form.get("username", ""), form.get("password", "")
+    with _db() as conn:
+        row = conn.execute("SELECT password_hash FROM credentials WHERE user_id = %s", (user,)).fetchone()
+        ok = hashing.verify_secret(password, row[0] if row else hashing.DUMMY) and row is not None
+        _audit(conn, user if ok else None, "login", ok, "" if ok else "bad credentials", started,
+               {} if ok else {"attempted": user[:64]})
+    if not ok:
+        return _error("invalid_grant", 401)  # the same answer for an unknown user and a wrong password
+    token = tokens.issue(user, ["session"], SESSION_TTL, audience=tokens.SESSION_AUDIENCE)
+    return JSONResponse({"session_token": token, "expires_in": SESSION_TTL}, headers=NO_STORE)
+
+
+async def token(request: Request):
+    started, form = time.perf_counter(), await _form(request)
+    if form is None:
+        return _error("invalid_request", 413)
+    client_id, secret = form.get("client_id", ""), form.get("client_secret", "")
+    with _db() as conn:
+        row = conn.execute("SELECT secret_hash, allowed_scopes FROM oauth_clients WHERE client_id = %s", (client_id,)).fetchone()
+        if not (hashing.verify_secret(secret, row[0] if row else hashing.DUMMY) and row):
+            _audit(conn, None, "issue_token", False, "bad client credentials", started, {"client": client_id[:64]})
+            return _error("invalid_client", 401)
+        allowed = set(row[1])
+        detail = {"client": client_id}
+
+        def refuse(code: str, reason: str, user=None, status=400):
+            _audit(conn, user, "issue_token", False, reason, started, detail)
+            return _error(code, status)
+
+        if form.get("grant_type") != EXCHANGE:
+            return refuse("unsupported_grant_type", "wrong grant type")
+        try:
+            session = tokens.verify(form.get("subject_token", ""), audience=tokens.SESSION_AUDIENCE)
+        except tokens.TokenError as e:
+            return refuse("invalid_grant", f"bad subject token: {e}")
+        if "session" not in session.scopes:
+            return refuse("invalid_grant", "not a session token", session.user)
+        if conn.execute("SELECT 1 FROM users WHERE id = %s", (session.user,)).fetchone() is None:
+            return refuse("invalid_grant", "unknown user")
+        wanted = set(form.get("scope", "").split())
+        if not wanted or not wanted <= allowed:
+            return refuse("invalid_scope", f"scope outside client's registration: {sorted(wanted - allowed)}", session.user)
+        access = tokens.issue(session.user, sorted(wanted), tokens.DEFAULT_TTL, client=client_id)
+        _audit(conn, session.user, "issue_token", True, "", started, {**detail, "scopes": sorted(wanted)})
+    return JSONResponse(
+        {"access_token": access, "token_type": "Bearer", "expires_in": tokens.DEFAULT_TTL,
+         "scope": " ".join(sorted(wanted)), "issued_token_type": "urn:ietf:params:oauth:token-type:access_token"},
+        headers=NO_STORE,
+    )
+
+
+app = Starlette(routes=[Route("/login", login, methods=["POST"]), Route("/token", token, methods=["POST"])])
+
+if __name__ == "__main__":
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "9000")))

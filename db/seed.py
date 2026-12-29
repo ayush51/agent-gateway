@@ -5,11 +5,13 @@ queue, exactly like a real upload would.
 """
 
 import json
+import os
 
 import psycopg
 
 from db.migrate import dsn
-from db.seed_data import ROLES, TOOL_GRANTS, USERS, documents, tickets
+from db.seed_data import CLIENTS, ROLES, TOOL_GRANTS, USERS, documents, tickets
+from issuer.hashing import hash_secret
 
 
 def seed_reference(conn) -> None:
@@ -40,9 +42,28 @@ def seed_reference(conn) -> None:
             )
 
 
+def seed_credentials(conn) -> None:
+    """Demo passwords and OAuth clients. Skipped when the secrets are not in the environment."""
+    password = os.environ.get("DEMO_PASSWORD")
+    if password:
+        for uid in USERS:
+            conn.execute(
+                "INSERT INTO credentials VALUES (%s, %s) ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash",
+                (uid, hash_secret(password)),
+            )
+    for client_id, (env_var, scopes) in CLIENTS.items():
+        if os.environ.get(env_var):
+            conn.execute(
+                "INSERT INTO oauth_clients VALUES (%s, %s, %s) ON CONFLICT (client_id) DO UPDATE "
+                "SET secret_hash = EXCLUDED.secret_hash, allowed_scopes = EXCLUDED.allowed_scopes",
+                (client_id, hash_secret(os.environ[env_var]), scopes),
+            )
+
+
 def main() -> None:
     with psycopg.connect(dsn()) as conn:
         seed_reference(conn)
+        seed_credentials(conn)
         queued = 0
         for doc in documents():
             cur = conn.execute(

@@ -1,11 +1,18 @@
 """Shared helpers: ground truth from the seed data, and a way to call the gateway as anyone."""
 
+import base64
+import hashlib
+import hmac
+import json
+
+import jwt
 import psycopg
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from db.seed import seed_reference
 from db.seed_data import ACL, USERS, documents, marker, tickets
 from gateway import tokens
-from gateway.config import conninfo
+from gateway.config import conninfo, key_file
 from gateway.core import Denied, Gateway
 from gateway.embed import FakeEmbedder
 from gateway.ingest import ingest_document
@@ -90,6 +97,23 @@ def tok(user: str, tools=None, **kw) -> str:
 
 def call(user: str, tool: str, args: dict, tools=None) -> Out:
     return raw(tok(user, tools), tool, args)
+
+
+_ATTACKER = rsa.generate_private_key(public_exponent=65537, key_size=2048)  # a key the gateway has never heard of
+
+
+def attacker_token(claims: dict) -> str:
+    """A well-formed RS256 token with every right claim, signed by someone who is not the issuer."""
+    return jwt.encode(claims, _ATTACKER, algorithm="RS256")
+
+
+def public_key_hmac_token(claims: dict) -> str:
+    """The algorithm-confusion attack: an HS256 token whose HMAC key is the gateway's public key."""
+    b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()  # noqa: E731
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps(claims).encode())
+    sig = hmac.new(key_file("public").read_bytes(), f"{head}.{body}".encode(), hashlib.sha256).digest()
+    return f"{head}.{body}.{b64(sig)}"
 
 
 def search(user: str, query: str, limit: int = 10) -> Out:

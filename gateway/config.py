@@ -10,6 +10,7 @@ PASSWORD_VARS = {
     "approver": "APPROVER_DB_PASSWORD",
     "admin": "ADMIN_DB_PASSWORD",
     "dashboard_ro": "DASHBOARD_DB_PASSWORD",
+    "issuer": "ISSUER_DB_PASSWORD",
 }
 
 
@@ -31,3 +32,17 @@ def conninfo(role: str) -> str:
         f"dbname={os.environ.get('POSTGRES_DB', 'agent_gateway')} user={role} "
         f"password={os.environ[PASSWORD_VARS[role]]}"
     )
+
+
+ROOT = pathlib.Path(__file__).parent.parent
+
+
+def key_file(kind: str) -> pathlib.Path:
+    """Where the signing key lives. Only the issuer is given the private one."""
+    load_env()
+    var, default = {
+        "private": ("TOKEN_PRIVATE_KEY_FILE", "keys/token-private.pem"),
+        "public": ("TOKEN_PUBLIC_KEY_FILE", "keys/token-public.pem"),
+    }[kind]
+    path = pathlib.Path(os.environ.get(var, default))
+    return path if path.is_absolute() else ROOT / path
