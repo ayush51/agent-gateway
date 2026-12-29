@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent gateway audit</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #2f5fd0; --ok: #1f7a4d; --bad: #b3261e; --bar: #c9d4f2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141416; --panel: #1c1c1f; --ink: #ececea; --muted: #9a9a94; --line: #2c2c30;
+            --accent: #7c9cf0; --ok: #5fc58f; --bad: #f08a82; --bar: #2c3a66; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 26px 0 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .tile, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .tile { padding: 14px 16px; }
+  .tile b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--muted); }
+  .panel { padding: 4px 0; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; }
+  .bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--bar); vertical-align: middle; min-width: 2px; }
+  .bar.p95 { background: var(--accent); }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
+  .pill.ok { color: var(--ok); } .pill.bad { color: var(--bad); }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+  select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+                   border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; } button:hover, select:hover { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .empty { padding: 18px 14px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agent gateway audit</h1>
+  <p class="sub">Every tool call, allowed or denied. Read-only, from the append-only audit log.
+     <span id="updated"></span></p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Latency by tool (milliseconds, measured inside the gateway)</h2>
+  <div class="panel"><table id="tools"></table></div>
+
+  <h2>Why calls were denied</h2>
+  <div class="panel"><table id="reasons"></table></div>
+
+  <h2>Recent calls</h2>
+  <div class="filters">
+    <label>User <select id="f-user"><option value="">all</option></select></label>
+    <label>Tool <select id="f-tool"><option value="">all</option></select></label>
+    <label>Outcome <select id="f-allowed">
+      <option value="">all</option><option value="true">allowed</option><option value="false">denied</option></select></label>
+    <button id="refresh" type="button">Refresh</button>
+    <span class="muted" id="count"></span>
+  </div>
+  <div class="panel"><table id="log"></table></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// Every value from the log is put in with textContent, never as HTML.
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function row(cells, header) {
+  const tr = document.createElement("tr");
+  for (const c of cells) {
+    const td = el(header ? "th" : "td");
+    if (c instanceof Node) td.appendChild(c); else td.textContent = c.text ?? c;
+    if (c && c.num) td.className = "num";
+    tr.appendChild(td);
+  }
+  return tr;
+}
+function fill(table, head, rows, emptyText) {
+  table.replaceChildren();
+  if (!rows.length) { const p = el("div", emptyText, "empty"); table.replaceWith(p); p.id = table.id; return; }
+  const thead = document.createElement("thead"); thead.appendChild(row(head, true));
+  const tbody = document.createElement("tbody"); rows.forEach((r) => tbody.appendChild(r));
+  table.append(thead, tbody);
+}
+function ensureTable(id) {
+  const cur = $(id);
+  if (cur.tagName === "TABLE") return cur;
+  const t = document.createElement("table"); t.id = id; cur.replaceWith(t); return t;
+}
+const num = (text) => ({ text, num: true });
+
+function tile(value, label) {
+  const d = el("div", null, "tile"); d.append(el("b", value), el("span", label)); return d;
+}
+
+function render(summary, rows) {
+  const rate = summary.calls ? Math.round((100 * summary.denied) / summary.calls) : 0;
+  $("tiles").replaceChildren(
+    tile(summary.calls.toLocaleString(), "calls (excluding background ingestion)"),
+    tile(summary.denied.toLocaleString(), `denied (${rate}%)`),
+    tile(summary.cost_tokens.toLocaleString(), "embedding tokens counted"),
+    tile("$" + summary.cost_usd.toFixed(4), "embedding cost recorded"),
+  );
+
+  const max = Math.max(1, ...summary.tools.map((t) => t.p95_ms));
+  fill(ensureTable("tools"),
+    ["Tool", num("Calls"), num("Denied"), num("p50"), num("p95"), "p50 / p95"],
+    summary.tools.map((t) => {
+      const bars = el("span");
+      const a = el("span", null, "bar"); a.style.width = (160 * t.p50_ms) / max + "px";
+      const b = el("span", null, "bar p95"); b.style.width = (160 * t.p95_ms) / max + "px";
+      bars.append(a, document.createElement("br"), b);
+      return row([t.tool, num(t.calls.toLocaleString()), num(t.denied.toLocaleString()),
+                  num(t.p50_ms.toFixed(1)), num(t.p95_ms.toFixed(1)), bars]);
+    }), "No calls recorded yet.");
+
+  fill(ensureTable("reasons"), ["Reason", num("Count")],
+    summary.denial_reasons.map((r) => row([r.reason, num(r.count.toLocaleString())])), "No denials recorded.");
+
+  fill(ensureTable("log"),
+    ["Time", "User", "Tool", "Outcome", "Reason", num("ms"), num("tokens")],
+    rows.map((r) => {
+      const pill = el("span", (r.allowed ? "✓ allowed" : "✕ denied"), "pill " + (r.allowed ? "ok" : "bad"));
+      return row([new Date(r.ts).toLocaleString(), r.user ?? "(no valid token)", r.tool, pill, r.reason || "",
+                  num(r.latency_ms ?? ""), num(r.tokens || "")]);
+    }), "No calls match these filters.");
+  $("count").textContent = `${rows.length} shown`;
+
+  for (const [id, values] of [["f-user", rows.map((r) => r.user).filter(Boolean)], ["f-tool", summary.tools.map((t) => t.tool)]]) {
+    const sel = $(id), keep = sel.value;
+    const opts = [...new Set([...values, ...[...sel.options].map((o) => o.value).filter(Boolean)])].sort();
+    sel.replaceChildren(new Option("all", ""), ...opts.map((v) => new Option(v, v)));
+    sel.value = keep;
+  }
+}
+
+async function load() {
+  const q = new URLSearchParams({ limit: 100 });
+  for (const [k, id] of [["user", "f-user"], ["tool", "f-tool"], ["allowed", "f-allowed"]]) if ($(id).value) q.set(k, $(id).value);
+  try {
+    const [s, r] = await Promise.all([fetch("/api/summary").then((x) => x.json()), fetch("/api/audit?" + q).then((x) => x.json())]);
+    render(s, r);
+    $("updated").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
+  } catch (e) {
+    $("updated").textContent = "Could not load: " + e.message;
+  }
+}
+for (const id of ["f-user", "f-tool", "f-allowed"]) $(id).addEventListener("change", load);
+$("refresh").addEventListener("click", load);
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>
