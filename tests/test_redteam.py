@@ -39,7 +39,8 @@ def safe_to_break():
                                  "('documents','chunks','tickets','proposals','ticket_comments')"))
             triggers = {r[0] for r in c.execute("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")}
             roles = c.execute("SELECT count(*) FROM user_roles WHERE user_id = 'dave'").fetchone()[0]
-        return rls, triggers, roles
+            rules = c.execute("SELECT count(*) FROM tool_denies").fetchone()[0]
+        return rls, triggers, roles, rules
     before = state()
     assert all(before[0].values()) and {"audit_no_update_delete", "audit_no_truncate"} <= before[1]
     yield

@@ -22,6 +22,11 @@ def summary(conn, since_hours: int | None = None) -> dict:
         f"""SELECT reason, count(*) FROM audit_log WHERE NOT allowed AND reason <> '' {since}
             GROUP BY reason ORDER BY count(*) DESC LIMIT 8""", params
     ).fetchall()
+    shadow = conn.execute(
+        f"""SELECT detail->>'shadow', tool, count(*), count(DISTINCT user_id)
+            FROM audit_log WHERE detail ? 'shadow' {since}
+            GROUP BY 1, 2 ORDER BY count(*) DESC""", params
+    ).fetchall()
     return {
         "calls": totals[0], "allowed": totals[1], "denied": totals[0] - totals[1],
         "cost_tokens": int(totals[2]), "cost_usd": float(totals[3]),
@@ -30,6 +35,8 @@ def summary(conn, since_hours: int | None = None) -> dict:
             for t, n, d, p50, p95, tok in per_tool
         ],
         "denial_reasons": [{"reason": r, "count": n} for r, n in reasons],
+        # Calls a log-only deny rule let through but would have refused if it were enforced.
+        "shadow": [{"rule": r, "tool": t, "calls": n, "users": u} for r, t, n, u in shadow],
     }
 
 

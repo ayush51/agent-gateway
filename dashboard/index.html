@@ -58,6 +58,9 @@
   <h2>Why calls were denied</h2>
   <div class="panel"><table id="reasons"></table></div>
 
+  <h2>Log-only rules: calls that would be denied if the rule were enforced</h2>
+  <div class="panel"><table id="shadow"></table></div>
+
   <h2>Recent calls</h2>
   <div class="filters">
     <label>User <select id="f-user"><option value="">all</option></select></label>
@@ -131,6 +134,10 @@ function render(summary, rows) {
 
   fill(ensureTable("reasons"), ["Reason", num("Count")],
     summary.denial_reasons.map((r) => row([r.reason, num(r.count.toLocaleString())])), "No denials recorded.");
+
+  fill(ensureTable("shadow"), ["Rule", "Tool", num("Calls"), num("Users affected")],
+    summary.shadow.map((r) => row(["rule " + r.rule, r.tool, num(r.calls.toLocaleString()), num(r.users.toLocaleString())])),
+    "No log-only rules have matched a call.");
 
   fill(ensureTable("log"),
     ["Time", "User", "Tool", "Outcome", "Reason", num("ms"), num("tokens")],

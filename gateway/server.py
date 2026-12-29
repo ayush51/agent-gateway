@@ -14,6 +14,7 @@ from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from gateway import logs
 from gateway.core import Denied, Gateway
 from gateway.embed import get_embedder
 from gateway.tools import ToolError
@@ -73,6 +74,7 @@ def update_ticket(
 
 
 if __name__ == "__main__":
+    logs.configure()
     if "--http" in sys.argv:
         mcp.run(
             "streamable-http",
