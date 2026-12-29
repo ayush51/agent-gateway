@@ -1,0 +1,52 @@
+"""Seed users, roles, tickets, and queue the documents for the ingestion worker.
+
+Runs as the migrator role. Documents are not inserted here: they go through the job
+queue, exactly like a real upload would.
+"""
+
+import json
+
+import psycopg
+
+from db.migrate import dsn
+from db.seed_data import ROLES, USERS, documents, tickets
+
+
+def seed_reference(conn) -> None:
+    """Users, roles, tickets and their ACLs. Safe to run repeatedly."""
+    for role in ROLES:
+        conn.execute("INSERT INTO roles VALUES (%s) ON CONFLICT DO NOTHING", (role,))
+    for uid, (name, roles) in USERS.items():
+        conn.execute(
+            "INSERT INTO users VALUES (%s, %s) ON CONFLICT DO NOTHING", (uid, name)
+        )
+        for role in roles:
+            conn.execute(
+                "INSERT INTO user_roles VALUES (%s, %s) ON CONFLICT DO NOTHING", (uid, role)
+            )
+    for t in tickets():
+        conn.execute(
+            "INSERT INTO tickets (id, subject, body) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+            (t["id"], t["subject"], t["body"]),
+        )
+        for role in t["roles"]:
+            conn.execute(
+                "INSERT INTO ticket_acl VALUES (%s, %s) ON CONFLICT DO NOTHING", (t["id"], role)
+            )
+
+
+def main() -> None:
+    with psycopg.connect(dsn()) as conn:
+        seed_reference(conn)
+        queued = 0
+        for doc in documents():
+            conn.execute(
+                "INSERT INTO jobs (kind, payload) VALUES ('ingest_document', %s)",
+                (json.dumps(doc),),
+            )
+            queued += 1
+    print(f"seeded {len(USERS)} users, {len(tickets())} tickets, queued {queued} documents")
+
+
+if __name__ == "__main__":
+    main()
