@@ -19,11 +19,11 @@ def _db():
     return psycopg.connect(conninfo("dashboard_ro"), autocommit=True)
 
 
-async def index(request):
+def index(request):  # sync: Starlette runs it in a thread
     return FileResponse(PAGE)
 
 
-async def api_summary(request):
+def api_summary(request):  # sync: Starlette runs it in a thread
     hours = request.query_params.get("hours")
     try:
         since = int(hours) if hours else None
@@ -33,7 +33,7 @@ async def api_summary(request):
         return JSONResponse(queries.summary(conn, since))
 
 
-async def api_audit(request):
+def api_audit(request):  # sync: Starlette runs it in a thread
     q = request.query_params
     allowed = {"true": True, "false": False}.get(q.get("allowed", ""))
     try:

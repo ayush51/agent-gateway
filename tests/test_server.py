@@ -59,3 +59,32 @@ def test_no_token_means_denied(monkeypatch):
 def test_out_of_range_limit_is_rejected_by_the_schema(monkeypatch):
     token = tokens.issue("alice", ["search_documents"])
     assert call("search_documents", {"query": "refund", "limit": 500}, token, monkeypatch).is_error
+
+
+def test_in_http_mode_the_process_environment_is_never_an_identity(monkeypatch):
+    import gateway.server as server
+    monkeypatch.setattr(server, "_HTTP", True)
+    # A token sits in the environment, and the in-process client sends no headers at all.
+    result = call("get_ticket", {"ticket_id": "T-102"}, tokens.issue("alice", ["get_ticket"]), monkeypatch)
+    assert result.is_error and "Access denied." in text(result)
+
+
+def test_first_requests_in_parallel_share_one_pool_and_one_gateway(monkeypatch):
+    import threading
+    from gateway import db
+    import gateway.server as server
+    monkeypatch.setattr(db, "_pool", None)
+    monkeypatch.setattr(server, "_gateway", None)
+    pools, gateways, start = [], [], threading.Barrier(16)
+
+    def first_request():
+        start.wait()
+        pools.append(id(db.pool()))
+        gateways.append(id(server.gateway()))
+    threads = [threading.Thread(target=first_request) for _ in range(16)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    try:
+        assert len(set(pools)) == 1 and len(set(gateways)) == 1
+    finally:
+        db._pool.close()

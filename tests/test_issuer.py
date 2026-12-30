@@ -227,3 +227,26 @@ def test_a_full_approval_with_real_tokens_from_the_issuer(url):
             approvals.decide(c, pid, True, alice)
     with connect("migrator", autocommit=True) as c:
         c.execute("DELETE FROM proposals"); c.execute("UPDATE tickets SET status = 'open', version = 1")
+
+
+def raw_post(url, head: bytes, body_parts=()):
+    """Send a request by hand, to control exactly what the issuer receives."""
+    host, port = url.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=10) as s:
+        s.sendall(head)
+        for part in body_parts:
+            s.sendall(part)
+        return s.recv(4096).split(b"\r\n", 1)[0]
+
+
+def test_a_declared_huge_body_is_refused_before_anything_is_read(url):
+    status = raw_post(url, b"POST /login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+                           b"Content-Length: 2000000000\r\n\r\n")
+    assert b"413" in status
+
+
+def test_an_undeclared_huge_body_is_cut_off_once_it_passes_the_limit(url):
+    chunk = b"a" * 4096
+    parts = [b"%x\r\n%s\r\n" % (len(chunk), chunk)] * 4  # 16 KB, chunked, no Content-Length
+    status = raw_post(url, b"POST /token HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", parts)
+    assert b"413" in status

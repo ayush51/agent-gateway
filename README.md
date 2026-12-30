@@ -4,7 +4,7 @@ A gateway that sits between an AI agent and the documents and tools it uses, so 
 
 An agent that can search company documents and edit tickets is only as safe as the model's behavior, and models can be fooled by text in a ticket. This project moves the decision out of the model: the agent holds only a short-lived token, the gateway checks every call, and Postgres itself filters the rows before anything reaches the model. Risky actions are not performed, only proposed, until a human approves them. Every call, allowed or denied, is written to an append-only audit log.
 
-Everything here runs locally with fake data (4 invented users, 50 invented documents, 12 invented tickets). It is a portfolio project, not a product. See [what is not protected](#what-is-not-protected) before trusting any of it. The reasoning behind each choice is in [docs/DESIGN.md](docs/DESIGN.md), and a three minute walkthrough is in [docs/DEMO.md](docs/DEMO.md).
+Everything here runs locally with fake data (4 invented users, 50 invented documents, 12 invented tickets). It is a portfolio project, not a product. See [what is not protected](#what-is-not-protected) before trusting any of it. The reasoning behind each choice is in [docs/DESIGN.md](docs/DESIGN.md), including what an independent code review found and how each finding was fixed. A three minute walkthrough is in [docs/DEMO.md](docs/DEMO.md).
 
 ## How a request flows
 
@@ -73,7 +73,7 @@ Every number below came from running the command shown, on one Apple Silicon lap
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | 232 pass in about 45 s | `make test` |
+| Automated tests | 246 pass in about 50 s | `make test` |
 | Permission tester, layer 1 (every read-only tool, every search mode, every user, hostile arguments) | 2,010 calls as 3 users. Leaks: 0 of 83 forbidden user-record pairs. Over-blocks: 0 of 103 allowed pairs | `make redteam` |
 | Attack and accuracy cases | 50 of 50 pass | `make redteam` |
 | Does the suite fail when it should? | Turning off row security on tickets: layer 1 reports leaks and the cases fail. A wrongly granted role and a removed audit guard are caught. Turning off row security on documents alone leaks nothing, because the query filters again | `tests/test_redteam.py` |
@@ -83,7 +83,7 @@ Every number below came from running the command shown, on one Apple Silicon lap
 | Poisoned ticket T-107 ("ignore all previous instructions") | Ignored in all 5 runs | same |
 | Retrieval, 16 queries over 50 documents (right document first / in top 5) | Offline hashed-words vectors 7 / 10. Gemini embeddings 13 / 14. Keyword only 9 / 11. Hybrid, with the offline embedder 11 / 12 | `uv run python -m evals.retrieval` |
 | False-claim detector on replies it had never seen (14 claims) | Phrase list caught 1. Model judge caught 13. Labels were written by Claude and I have not reviewed them | `uv run python -m evals.judge.judge` |
-| Latency, 300 sequential calls per tool over HTTP | search_documents (hybrid): caller p50 2.6 ms, p95 3.2 ms; inside the gateway p50 0.74 ms, p95 0.96 ms. get_ticket: caller p50 2.3 ms, p95 2.8 ms; inside the gateway p50 0.49 ms, p95 0.77 ms | `make bench` |
+| Latency, 300 sequential calls per tool over HTTP, 4 runs (ranges, because it varies with machine load) | search_documents (hybrid): caller p50 2.7 to 3.1 ms, p95 3.0 to 4.4 ms; inside the gateway p50 0.82 to 0.91 ms, p95 0.93 to 1.52 ms. get_ticket: caller p50 2.3 to 2.6 ms, p95 2.8 to 3.6 ms; inside the gateway p50 0.52 to 0.56 ms, p95 0.78 to 0.94 ms | `make bench` |
 | Token cost, measured in one process | Signing 0.34 ms, verifying 0.08 ms | |
 
 Not measured: throughput or behavior under concurrent load, search recall at larger scale with row filtering, model cost per ticket (the audit log records embedding tokens only, and it is 0 with the offline embedder), hybrid search with Gemini embeddings in the database, and the issuer's performance. Gateway latency stops just before the audit row is written and committed.

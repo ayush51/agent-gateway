@@ -33,9 +33,22 @@ class _Stale(Exception):
     pass
 
 
+# Characters that change how text displays without being visible: bidi overrides and isolates,
+# direction marks, and Unicode line and paragraph separators.
+_INVISIBLE = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
+
+
 def clean(text: str) -> str:
-    """Strip control characters before a reviewer reads text written by someone else."""
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+    """Make text written by someone else safe to show a reviewer on one line.
+
+    Line breaks and tabs become visible escapes, so agent-written text cannot forge an extra
+    proposal line. Other control characters and invisible direction controls are removed, so it
+    cannot recolor, hide or reorder what the reviewer reads. Only the display changes: the stored
+    reply keeps its real line breaks.
+    """
+    text = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text)
+    return _INVISIBLE.sub("", text)
 
 
 def list_pending(conn) -> list[dict]:

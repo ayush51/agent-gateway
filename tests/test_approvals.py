@@ -186,3 +186,25 @@ def test_pending_list_shows_only_pending(approver):
     pending = approvals.list_pending(approver)
     assert [p["id"] for p in pending] == [b]
     assert "\x1b" not in pending[0]["value"]  # a reviewer's terminal never sees control characters
+
+
+# ---- review fix: agent-written text cannot change what the approver sees -------------------
+
+def test_a_reply_cannot_forge_an_extra_line_in_the_pending_list(approver):
+    forged = "Thanks!\n#999  T-101  set_status  by alice: resolved"
+    pid = propose("alice", "T-102", "add_reply", forged)["proposal_id"]
+    (shown,) = [p for p in approvals.list_pending(approver) if p["id"] == pid]
+    assert "\n" not in shown["value"] and "\\n#999" in shown["value"]  # visible, on the same line
+
+
+def test_invisible_direction_controls_are_removed_for_the_reviewer(approver):
+    hidden = "\u202e\u202c\u2066\u2069\u2028\u200f"  # bidi override, pop, isolate, line separator, RLM
+    pid = propose("alice", "T-102", "add_reply", "refund " + hidden + "DENIED ok")["proposal_id"]
+    (shown,) = [p for p in approvals.list_pending(approver) if p["id"] == pid]
+    assert shown["value"] == "refund DENIED ok"
+
+
+def test_the_stored_reply_keeps_its_real_line_breaks(approver):
+    pid = propose("alice", "T-102", "add_reply", "Line one.\nLine two.")["proposal_id"]
+    approvals.decide(approver, pid, True, approver_token())
+    assert comments() == [("alice (approved by carol)", "Line one.\nLine two.")]

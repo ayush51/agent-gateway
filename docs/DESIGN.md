@@ -124,6 +124,25 @@ These are in the history, and they are why I trust the tests more than my first 
 - Parsing the private key on every token made issuing 60 times slower than it needed to be (20 ms instead of 0.3 ms).
 - Replacing the shared secret changed what a forged token looks like. My old forgeries (HMAC with a wrong secret) would have been rejected for the wrong reason, so the cases now also forge a well-formed RS256 token with an attacker's own key.
 
+## What an independent code review found
+
+Before publishing, I had the gateway, issuer and database code reviewed by a separate model pass that had not written it. It reported 10 issues. I checked each against the code before changing anything, and all 10 were real. Each fix has a regression test.
+
+| Finding | Why it mattered | Fix |
+|---|---|---|
+| The issuer read the whole request body before checking the 8 KB limit | One huge unauthenticated POST could exhaust memory | Refuse on the declared length, and read the body in pieces, stopping past the limit |
+| The issuer ran password hashing and database calls on the async event loop | A burst of logins would stall every other request | Read the body asynchronously, do the blocking work in a thread. The dashboard had the same pattern and got the same fix |
+| The approver's list kept line breaks and invisible direction characters from agent-written text | A prompt-injected reply could forge a fake extra proposal line and mislead the human who is the last line of defence | Show line breaks as visible escapes and remove direction controls; the stored reply is unchanged |
+| The gateway fell back to a token in its environment whenever a request had no headers | Identity should depend on the transport chosen at start-up, never on what a request happens to carry | Decide once at start-up: in HTTP mode the environment is never consulted |
+| Failed ingestion jobs were retried immediately | Three attempts in one second against a rate limit means a document silently never gets ingested | Wait attempts x 30 seconds between tries |
+| A job slower than 5 minutes could be claimed twice, and either worker could overwrite the other's result | Wrong status and double cost | The attempt number is the claim; only its holder can finish the job |
+| A long paragraph became one oversized chunk, and an empty document still called the embedder | Embedding failures and useless search results | Split long paragraphs, skip empty ones |
+| Keyword search dropped non-ASCII letters | "Zürich" became "Z" and "rich" | Keep word characters in any script |
+| A TypeError inside a tool was reported as the caller's bad arguments | Real bugs hidden as user mistakes in the audit log | Only a signature mismatch counts as bad arguments |
+| The connection pool was created lazily without a lock | Two first requests in parallel could open two pools | Create it under a lock |
+
+While fixing these I found one more of my own: packing paragraphs ignored the blank line that joins them, so a chunk could be 602 characters when the code promised at most 600.
+
 ## What I would do next
 
 1. Hybrid search against Gemini embeddings in the live database, and measure it.

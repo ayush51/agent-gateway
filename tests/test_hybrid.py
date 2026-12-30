@@ -119,3 +119,10 @@ def test_keyword_only_search_costs_no_embedding_tokens():
 def test_unknown_modes_are_rejected(mode):
     with pytest.raises(ToolError, match="mode must be"):
         search("alice", "refund", mode)
+
+
+def test_keyword_search_keeps_letters_in_any_script():
+    assert any_word("Zürich data residency") == "Zürich | data | residency"
+    assert any_word("退款 申请") == "退款 | 申请"
+    for q in ("Zürich", "退款", "naïve café"):
+        assert isinstance(search("alice", q, "keyword"), list)  # Postgres accepts them as plain words

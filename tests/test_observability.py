@@ -102,3 +102,18 @@ def test_a_crash_logs_the_exception_type_and_never_its_message(lines, monkeypatc
 
 def test_importing_the_library_does_not_configure_logging():
     assert logs.log.handlers == [] or all(isinstance(h, Capture) for h in logs.log.handlers)
+
+
+def test_a_type_error_inside_a_tool_is_a_crash_not_the_callers_mistake(lines, monkeypatch):
+    def buggy(conn, embedder, ticket_id):
+        raise TypeError("unsupported argument type for adapter")
+    monkeypatch.setitem(IMPLEMENTATIONS, "get_ticket", buggy)
+    with pytest.raises(RuntimeError, match="Internal error"):
+        GW.handle(tok(), "get_ticket", {"ticket_id": "T-102"})
+    assert lines[-1]["outcome"] == "error" and lines[-1]["error_type"] == "TypeError"
+
+
+def test_wrong_arguments_are_still_the_callers_mistake(lines):
+    with pytest.raises(ToolError, match="invalid arguments"):
+        GW.handle(tok(), "get_ticket", {"ticket_id": "T-102", "as_user": "carol"})
+    assert lines[-1]["outcome"] == "tool_error"

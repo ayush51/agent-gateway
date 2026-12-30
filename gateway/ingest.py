@@ -4,18 +4,29 @@ Used by the background worker. The ACL is written to its own table and never cop
 into the chunks, so changing it later takes effect on the next request.
 """
 
+import re
+
 from pgvector.psycopg import register_vector
 
 CHUNK_CHARS = 600
 
 
+def _pieces(para: str) -> list[str]:
+    """A paragraph longer than CHUNK_CHARS is split on sentences, and a sentence that is still too
+    long is cut by characters, so no chunk can exceed what the embedder accepts."""
+    if len(para) <= CHUNK_CHARS:
+        return [para]
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", para):
+        out += [sentence[i:i + CHUNK_CHARS] for i in range(0, len(sentence), CHUNK_CHARS)]
+    return out
+
+
 def chunk(text: str) -> list[str]:
-    """Pack paragraphs into chunks of about CHUNK_CHARS characters."""
+    """Pack paragraphs into chunks of at most CHUNK_CHARS characters."""
     chunks, current = [], ""
-    for para in (p.strip() for p in text.split("\n\n")):
-        if not para:
-            continue
-        if current and len(current) + len(para) > CHUNK_CHARS:
+    for para in (piece for p in text.split("\n\n") if p.strip() for piece in _pieces(p.strip())):
+        if current and len(current) + 2 + len(para) > CHUNK_CHARS:  # 2 = the blank line joining them
             chunks.append(current)
             current = ""
         current = f"{current}\n\n{para}".strip()
@@ -28,7 +39,7 @@ def ingest_document(conn, doc: dict, embedder) -> int:
     """Idempotent: re-ingesting a document replaces its chunks and ACL. Returns tokens used."""
     register_vector(conn)
     pieces = chunk(doc["body"])
-    vectors, tokens = embedder.embed(pieces)
+    vectors, tokens = embedder.embed(pieces) if pieces else ([], 0)  # nothing to embed, nothing to pay
     with conn.transaction():
         conn.execute(
             "INSERT INTO documents (id, title, body, classification) VALUES (%s, %s, %s, %s) "

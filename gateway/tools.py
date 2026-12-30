@@ -47,8 +47,9 @@ ORDER BY f.score DESC, c.id LIMIT %(k)s
 
 def any_word(query: str) -> str:
     """'webhooks stopped arriving' -> 'webhooks | stopped | arriving' for to_tsquery.
-    Only letters and digits survive, so nothing a caller types can become tsquery syntax."""
-    return " | ".join(re.findall(r"[A-Za-z0-9]+", query)[:20])
+    Only word characters survive (letters and digits in any script, and underscore). None of
+    them is tsquery syntax, so nothing a caller types can become an operator."""
+    return " | ".join(re.findall(r"\w+", query)[:20])
 
 
 def search_documents(conn, embedder, query: str, limit: int = 5, mode: str = "hybrid"):

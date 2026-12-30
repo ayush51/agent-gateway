@@ -17,6 +17,7 @@ import psycopg
 import uvicorn
 from psycopg.types.json import Jsonb
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -47,16 +48,27 @@ def _error(code: str, status: int) -> JSONResponse:
 
 
 async def _form(request: Request) -> dict[str, str] | None:
-    body = await request.body()
-    if len(body) > MAX_BODY:
+    """Read at most MAX_BODY bytes. A declared or actual larger body is refused before it is buffered."""
+    declared = request.headers.get("content-length")
+    if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY):
         return None
-    return {k: v[0] for k, v in parse_qs(body.decode(errors="replace")).items()}
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > MAX_BODY:
+            return None
+    return {k: v[0] for k, v in parse_qs(bytes(body).decode(errors="replace")).items()}
 
 
 async def login(request: Request):
-    started, form = time.perf_counter(), await _form(request)
+    form = await _form(request)
     if form is None:
         return _error("invalid_request", 413)
+    return await run_in_threadpool(_login, form)  # scrypt and the database must not block the event loop
+
+
+def _login(form: dict) -> JSONResponse:
+    started = time.perf_counter()
     user, password = form.get("username", ""), form.get("password", "")
     with _db() as conn:
         row = conn.execute("SELECT password_hash FROM credentials WHERE user_id = %s", (user,)).fetchone()
@@ -70,9 +82,14 @@ async def login(request: Request):
 
 
 async def token(request: Request):
-    started, form = time.perf_counter(), await _form(request)
+    form = await _form(request)
     if form is None:
         return _error("invalid_request", 413)
+    return await run_in_threadpool(_token, form)
+
+
+def _token(form: dict) -> JSONResponse:
+    started = time.perf_counter()
     client_id, secret = form.get("client_id", ""), form.get("client_secret", "")
     with _db() as conn:
         row = conn.execute("SELECT secret_hash, allowed_scopes FROM oauth_clients WHERE client_id = %s", (client_id,)).fetchone()

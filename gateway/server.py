@@ -6,6 +6,7 @@ stdio: the token is the GATEWAY_TOKEN environment variable (one identity per pro
 
 import os
 import sys
+import threading
 from typing import Annotated, Literal
 
 from mcp.server import MCPServer
@@ -21,6 +22,8 @@ from gateway.tools import ToolError
 
 mcp = MCPServer("agent-gateway")
 _gateway: Gateway | None = None
+_lock = threading.Lock()
+_HTTP = False  # set once at start-up. It decides where identity comes from, never a request.
 READ = ToolAnnotations(read_only_hint=True)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)  # files a proposal only
 
@@ -28,15 +31,18 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)  # files a
 def gateway() -> Gateway:
     global _gateway
     if _gateway is None:
-        _gateway = Gateway(get_embedder())
+        with _lock:  # tools run in worker threads, so two first requests can arrive together
+            if _gateway is None:
+                _gateway = Gateway(get_embedder())
     return _gateway
 
 
 def _token(ctx: Context) -> str | None:
-    headers = ctx.headers
-    if headers is None:  # stdio: no headers exist, so the process environment is the identity
+    if not _HTTP:  # stdio: one identity per process, given in its environment
         return os.environ.get("GATEWAY_TOKEN")
-    value = headers.get("authorization", "")
+    # HTTP: only the Authorization header counts. The process environment is never consulted,
+    # even if GATEWAY_TOKEN happens to be set and a request arrives without headers.
+    value = (ctx.headers or {}).get("authorization", "")
     scheme, _, token = value.partition(" ")
     return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
@@ -78,6 +84,7 @@ def update_ticket(
 if __name__ == "__main__":
     logs.configure()
     if "--http" in sys.argv:
+        _HTTP = True
         mcp.run(
             "streamable-http",
             host=os.environ.get("HOST", "127.0.0.1"),  # compose sets HOST=0.0.0.0 inside the container

@@ -64,14 +64,15 @@ class Gateway:
                 else:
                     try:
                         inspect.signature(impl).bind(conn, self.embedder, **args)
-                        result, cost = impl(conn, self.embedder, **args)
-                    except TypeError as e:
-                        if "argument" not in str(e):
-                            raise
-                        error = "invalid arguments"
-                    except ToolError as e:
-                        error = str(e)
+                    except TypeError:
+                        error = "invalid arguments"  # the caller's mistake: wrong or extra arguments
                     else:
+                        try:
+                            result, cost = impl(conn, self.embedder, **args)
+                        except ToolError as e:
+                            error = str(e)
+                        # anything else raised inside the tool, TypeError included, is a crash
+                    if error is None and cost is not None:
                         note = f"shadow: would be denied by rule {shadow}" if shadow is not None else ""
                         audit.record_in(
                             conn, claims.user, tool, True, note, ms(), cost.tokens, cost.usd,
