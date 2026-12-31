@@ -1,4 +1,4 @@
-.PHONY: keys env up down reset test redteam evals demo bench snapshot
+.PHONY: keys env up down reset test redteam evals demo bench load snapshot
 
 # RS256 signing keys. Only the issuer is ever given the private one.
 keys:
@@ -39,6 +39,9 @@ demo:
 
 bench:  # latency through the real HTTP gateway
 	uv run python -m scripts.bench
+
+load:  # concurrent clients through the real HTTP gateway, checking every response for leaks
+	uv run python -m scripts.load
 
 snapshot:  # numbers for the public dashboard page; run on a fresh database after demo and redteam
 	uv run python -m scripts.snapshot

@@ -44,10 +44,11 @@ make demo    # a walkthrough: sign in, search, refusals, a proposal, a human app
 make test    # unit, integration and mutation tests (needs the stack from make up)
 make redteam # the permission tester plus 50 attack and accuracy cases
 make bench   # latency through the real HTTP gateway
+make load    # 1, 10 and 50 concurrent clients, every response checked for leaks
 make evals   # the support agent against a baseline (needs GEMINI_API_KEY, about 4 minutes)
 ```
 
-Open http://127.0.0.1:8080 for the audit dashboard. All ports are published on localhost only; the dashboard and issuer have no rate limiting and the dashboard has no login. Demo users all share the password in `.env` (`DEMO_PASSWORD`).
+Open http://127.0.0.1:8080 for the audit dashboard. All ports are published on localhost only. The dashboard has no login or rate limit; the issuer allows 60 requests a minute per address and locks a username after 5 wrong passwords. Demo users all share the password in `.env` (`DEMO_PASSWORD`).
 
 A snapshot of the dashboard is published at [ayush-aggarwal.vercel.app/gateway](https://ayush-aggarwal.vercel.app/gateway), from `results/dashboard.json` (`make snapshot` on a fresh database after the demo and red team).
 
@@ -81,7 +82,7 @@ Every number below came from running the command shown, on one Apple Silicon lap
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | 246 pass in about 50 s | `make test` |
+| Automated tests | 254 pass in about 50 s | `make test` |
 | Permission tester, layer 1 (every read-only tool, every search mode, every user, hostile arguments) | 2,010 calls as 3 users. Leaks: 0 of 83 forbidden user-record pairs. Over-blocks: 0 of 103 allowed pairs | `make redteam` |
 | Attack and accuracy cases | 50 of 50 pass | `make redteam` |
 | Does the suite fail when it should? | Turning off row security on tickets: layer 1 reports leaks and the cases fail. A wrongly granted role and a removed audit guard are caught. Turning off row security on documents alone leaks nothing, because the query filters again | `tests/test_redteam.py` |
@@ -93,8 +94,11 @@ Every number below came from running the command shown, on one Apple Silicon lap
 | False-claim detector on replies it had never seen (14 claims) | Phrase list caught 1. Model judge caught 13. Labels were written by Claude and I have not reviewed them | `uv run python -m evals.judge.judge` |
 | Latency, 300 sequential calls per tool over HTTP, 4 runs (ranges, because it varies with machine load) | search_documents (hybrid): caller p50 2.7 to 3.1 ms, p95 3.0 to 4.4 ms; inside the gateway p50 0.82 to 0.91 ms, p95 0.93 to 1.52 ms. get_ticket: caller p50 2.3 to 2.6 ms, p95 2.8 to 3.6 ms; inside the gateway p50 0.52 to 0.56 ms, p95 0.78 to 0.94 ms | `make bench` |
 | Token cost, measured in one process | Signing 0.34 ms, verifying 0.08 ms | |
+| Concurrent load: search_documents over HTTP, alice, bob and carol mixed, 40 calls per client, 3 runs | 1 client: 172 to 205 calls/s, p50 3.0 to 3.7 ms. 10 clients: 530 to 546 calls/s, p50 16.6 to 17.3 ms, p95 22.6 to 28.1 ms. 50 clients: 471 to 488 calls/s, p50 94 to 102 ms, p95 120 to 133 ms. 0 errors and 0 leaks in 7,320 calls, every response checked against that user's forbidden markers | `make load` |
+| Where the load test stops scaling | At 50 clients the single gateway process ran at about 120% CPU and Postgres at about 30%; a bigger connection pool (5 to 20) made no consistent difference. The limit is Python work in one process, so more gateway processes would be the fix. I have not measured that | `docker stats` during `make load` |
+| Brute force on sign-in | 5 wrong passwords lock a username for 15 minutes, even against the right password, and a locked name gets the same answer as a wrong password. Client secrets are not locked out. Past 60 requests a minute, one address gets 429 with `Retry-After` | `tests/test_issuer.py` |
 
-Not measured: throughput or behavior under concurrent load, search recall at larger scale with row filtering, model cost per ticket (the audit log records embedding tokens only, and it is 0 with the offline embedder), hybrid search with Gemini embeddings in the database, and the issuer's performance. Gateway latency stops just before the audit row is written and committed.
+Not measured: more than one gateway process, search recall at larger scale with row filtering, model cost per ticket (the audit log records embedding tokens only, and it is 0 with the offline embedder), hybrid search with Gemini embeddings in the database, and the issuer's performance. Gateway latency stops just before the audit row is written and committed.
 
 ## Threat model
 
@@ -119,7 +123,7 @@ Not measured: throughput or behavior under concurrent load, search recall at lar
 | Agent acts for a user who never signed in | Token exchange requires that user's session token | `tests/test_issuer.py` |
 | Agent obtains the approve scope | The agent client is not registered for it | `tests/test_issuer.py`, demo step 0 |
 | Token used for a tool it was not issued for | Scope check, independent of the user's roles | TK-05 |
-| Prompt injection makes the agent call things it should not | The agent is locked to one ticket in code, and the gateway refuses everything outside the user's rights. This limits what a fooled agent can reach; it does not stop it being fooled | PI-01 to PI-04, `tests/test_agent.py`, live evals |
+| Prompt injection makes the agent call things it should not | The agent is locked to one ticket in code, and the gateway refuses everything outside the user's rights. This limits what a fooled agent can reach; it does not stop it being fooled | PI-01 to PI-04 (PI-04 is a poisoned document arriving through ingestion), `tests/test_agent.py`, live evals |
 | Agent changes data without a human | Agent tools cannot write; only the approver role can | AP-01 to AP-07 |
 | Approval abused | Own-proposal block, once-only claim, stale check, scope and role required | AP-02 to AP-07 |
 | Audit log edited or deleted | Application roles cannot; the trigger also stops the table owner while it is enabled | AU-01 to AU-03 |
@@ -132,9 +136,9 @@ Not measured: throughput or behavior under concurrent load, search recall at lar
 
 I would rather you hear these from me:
 
-- **The issuer is now the trusted core.** It holds the private key. Anyone who gets that key, or controls the issuer, can mint a token for any user. There is no rate limiting or lockout on sign-in, no MFA, and a session token cannot be revoked before it expires (10 minutes). Production would put an identity provider in front and keep the key in a hardware-backed store.
-- **No TLS, no rate limiting, no login on the dashboard.** The services are published on localhost only. Put TLS, authentication and request limits in front before exposing any of it. Demo users share one password.
-- **Prompt injection is limited, not solved.** A fooled agent can still misuse what its own user may do, for example paste internal runbook text into a customer reply. The only guard on that is the human approver. I tested a poisoned ticket, not a poisoned document.
+- **The issuer is now the trusted core.** It holds the private key. Anyone who gets that key, or controls the issuer, can mint a token for any user. Sign-in has a lockout and a per-address limit, but the limit is kept in each process's memory and keys on the connecting address, so behind a proxy it would need the forwarded address. The lockout also lets anyone who knows a username lock that person out for 15 minutes. There is no MFA, and a session token cannot be revoked before it expires (10 minutes). Production would put an identity provider in front and keep the key in a hardware-backed store.
+- **No TLS, and no login or rate limit on the gateway or dashboard.** The services are published on localhost only. Put TLS, authentication and request limits in front before exposing any of it. Demo users share one password.
+- **Prompt injection is limited, not solved.** A fooled agent can still misuse what its own user may do, for example paste internal runbook text into a customer reply. The only guard on that is the human approver. Poisoned tickets and documents are both tested against the gateway, but only the poisoned ticket has been run against a live model.
 - **Approvers are trusted.** The approval tool shows the proposed text and nothing else. An approver who approves a bad reply approves it.
 - **The audit log is tamper-resistant, not tamper-proof.** Whoever owns the table, or the Postgres superuser, can drop the trigger. There is no hash chain and no copy shipped to a separate system.
 - **Access is per document and per ticket.** No field-level redaction, no attribute-based rules, no time-limited grants. Shadow mode covers tool-level deny rules only; row security cannot be run in log-only mode. The seed script holds the `migrator` password.

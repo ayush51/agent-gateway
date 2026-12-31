@@ -42,7 +42,9 @@ Non-goals: being a production identity system, handling real customer data, or s
 
 **Rejected.** Shared secret (the weak point above). Full OIDC with an external provider (the right production answer, but it would hide the part I want to show). The OAuth password grant (deprecated).
 
-**Cost.** One more service and key custody to think about. The issuer is a new trusted component: it holds the private key, and it has no rate limiting or lockout in this version.
+**Cost.** One more service and key custody to think about. The issuer is a new trusted component: it holds the private key.
+
+**Brute force.** Five wrong passwords lock a username for 15 minutes, counted in Postgres so every issuer process shares the count, and a locked name gets the same answer as a wrong password. Client secrets are deliberately not locked out: they are long and random, so guessing is hopeless anyway, and a lockout would let anyone who knows the name `support-agent` shut the agent out for everyone. Each address also gets 60 requests a minute, kept in memory. The tradeoff I accepted: anyone who knows a username can lock that person out for 15 minutes. Locking on username plus address would soften that, at the cost of letting a distributed attacker try more passwords.
 
 **Revisit if.** This goes anywhere real: swap the issuer's login for an identity provider and keep everything downstream of it unchanged.
 
@@ -146,6 +148,6 @@ While fixing these I found one more of my own: packing paragraphs ignored the bl
 ## What I would do next
 
 1. Hybrid search against Gemini embeddings in the live database, and measure it.
-2. Rate limiting and lockout on the issuer, and TLS in front of everything.
+2. TLS in front of everything, and a shared rate limit (the per-address limit lives in one process's memory).
 3. A diff and context view for approvers.
-4. Test a poisoned document, not only a poisoned ticket, and test concurrent load.
+4. Run the poisoned document against a live model, not only against the gateway, and measure several gateway processes: under load the single process is CPU-bound while Postgres is mostly idle.

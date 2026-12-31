@@ -31,12 +31,11 @@ APPROVER = ("approver-cli", os.environ["APPROVER_CLIENT_SECRET"])
 ALL = "search_documents get_ticket update_ticket"
 
 
-@pytest.fixture(scope="module")
-def url():
+def start_issuer(**env):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    proc = subprocess.Popen([sys.executable, "-m", "issuer.server"], env={**os.environ, "PORT": str(port)},
+    proc = subprocess.Popen([sys.executable, "-m", "issuer.server"], env={**os.environ, "PORT": str(port), **env},
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(300):  # up to 30 s: right after a full rebuild the machine is busy
         try:
@@ -47,9 +46,26 @@ def url():
     else:
         proc.kill()
         pytest.fail("issuer did not start")
-    yield f"http://127.0.0.1:{port}"
+    return proc, f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture(scope="module")
+def url():
+    proc, base = start_issuer(ISSUER_RATE_PER_MIN="100000")  # the rate limit has its own tests below
+    yield base
     proc.terminate()
     proc.wait(timeout=10)
+
+
+@pytest.fixture(autouse=True)
+def no_lockouts():
+    """Several tests send wrong passwords on purpose; never leave a demo user locked for later runs."""
+    def clear():
+        with connect("migrator", autocommit=True) as c:
+            c.execute("DELETE FROM login_failures")
+    clear()
+    yield
+    clear()
 
 
 def post(url, fields=None, body=None):
@@ -250,3 +266,73 @@ def test_an_undeclared_huge_body_is_cut_off_once_it_passes_the_limit(url):
     parts = [b"%x\r\n%s\r\n" % (len(chunk), chunk)] * 4  # 16 KB, chunked, no Content-Length
     status = raw_post(url, b"POST /token HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", parts)
     assert b"413" in status
+
+
+# ---- brute force: lockout and rate limiting ----------------------------------------------------
+
+def test_five_wrong_passwords_lock_the_username_even_against_the_right_one(url):
+    for _ in range(5):
+        assert session(url, "alice", "guess")[0] == 401
+    locked = session(url, "alice", PASSWORD)
+    assert locked[:2] == (401, {"error": "invalid_grant"})  # the same answer as a wrong password
+    assert last_audit("login")[0][:3] == (None, False, "locked out")
+
+
+def test_a_correct_password_resets_the_count(url):
+    for _ in range(4):
+        session(url, "alice", "guess")
+    assert session(url, "alice", PASSWORD)[0] == 200
+    for _ in range(4):
+        session(url, "alice", "guess")
+    assert session(url, "alice", PASSWORD)[0] == 200
+
+
+def test_the_lock_lifts_once_the_failures_age_out(url):
+    for _ in range(5):
+        session(url, "alice", "guess")
+    assert session(url, "alice", PASSWORD)[0] == 401
+    with connect("migrator", autocommit=True) as c:
+        c.execute("UPDATE login_failures SET ts = ts - interval '16 minutes'")
+    assert session(url, "alice", PASSWORD)[0] == 200
+
+
+def test_unknown_usernames_lock_the_same_way_so_lockout_reveals_nothing(url):
+    for _ in range(5):
+        session(url, "no-such-user", "guess")
+    assert session(url, "no-such-user", "guess")[:2] == (401, {"error": "invalid_grant"})
+    assert last_audit("login")[0][2] == "locked out"
+
+
+def test_one_locked_user_does_not_affect_another(url):
+    for _ in range(5):
+        session(url, "alice", "guess")
+    assert session(url, "bob", PASSWORD)[0] == 200
+
+
+def test_client_secrets_are_not_locked_out_so_nobody_can_shut_the_agent_out(url):
+    s = session(url)[1]["session_token"]
+    for _ in range(8):
+        assert exchange(url, s, client=("support-agent", "guess"))[0] == 401
+    assert exchange(url, s)[0] == 200
+
+
+def test_too_many_requests_from_one_address_get_429_with_retry_after():
+    proc, base = start_issuer(ISSUER_RATE_PER_MIN="3")
+    try:
+        assert [session(base, "alice", "guess")[0] for _ in range(3)] == [401, 401, 401]
+        status, body, headers = session(base, "alice", PASSWORD)
+        assert (status, body) == (429, {"error": "rate_limited"})
+        assert 1 <= int(headers["Retry-After"]) <= 61
+        assert post(f"{base}/token", {"grant_type": "x"})[0] == 429  # both endpoints share the budget
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_the_rate_limit_window_slides():
+    from issuer.server import RateLimit
+    limit = RateLimit(2)
+    assert [limit.retry_after("ip", now=t) for t in (0, 1)] == [0, 0]
+    assert limit.retry_after("ip", now=30) == 31          # the first hit frees up at t=60
+    assert limit.retry_after("other-ip", now=30) == 0     # per address
+    assert limit.retry_after("ip", now=60.5) == 0
