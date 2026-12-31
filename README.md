@@ -49,6 +49,14 @@ make evals   # the support agent against a baseline (needs GEMINI_API_KEY, about
 
 Open http://127.0.0.1:8080 for the audit dashboard. All ports are published on localhost only; the dashboard and issuer have no rate limiting and the dashboard has no login. Demo users all share the password in `.env` (`DEMO_PASSWORD`).
 
+A snapshot of the dashboard is published at [ayush-aggarwal.vercel.app/gateway](https://ayush-aggarwal.vercel.app/gateway), from `results/dashboard.json` (`make snapshot` on a fresh database after the demo and red team).
+
+### Try it from Claude Code
+
+`.mcp.json` registers the gateway twice, as `gateway-alice` (support) and `gateway-bob` (finance). Each connection runs `scripts/mcp_headers.py`, which signs the user in at the issuer and exchanges the session for a 5 minute token as the `support-agent` client, the same path the support agent takes. Claude Code reruns it when a token expires. No secrets are in the file; the helper reads `.env`.
+
+With the stack up, run `claude` in this folder, approve the two servers, and ask both the same question. Asked how to refund a customer who was charged twice, alice's searches returned the support runbook and the public refund policy, and bob's returned the billing documents, including "Refund approval thresholds". Neither saw the other's, and the audit log recorded every search under the right user with `support-agent` as the acting client.
+
 ## What is enforced where
 
 | Layer | Mechanism | Where |

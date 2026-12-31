@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "gateway-alice": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headersHelper": "uv run -q python -m scripts.mcp_headers alice"
+    },
+    "gateway-bob": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headersHelper": "uv run -q python -m scripts.mcp_headers bob"
+    }
+  }
+}
