@@ -45,8 +45,9 @@ jobs:
       - name: Red team (pass rate goes in the job summary)
         run: uv run python -m tests.redteam.run
       # Evals call a rate-limited model, so pushes to main skip them; pull requests run them.
+      # Dependabot's pull requests get no repository secrets, and a version bump does not change replies.
       - name: Agent evals against the baseline (needs the GEMINI_API_KEY repository secret)
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && github.actor != 'dependabot[bot]'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: uv run python -m evals.run
