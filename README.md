@@ -1,5 +1,7 @@
 # agent-gateway
 
+[![CI](https://github.com/ayush51/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush51/agent-gateway/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A gateway that sits between an AI agent and the documents and tools it uses, so the agent can only see and do what the person it works for is allowed to.
 
 An agent that can search company documents and edit tickets is only as safe as the model's behavior, and models can be fooled by text in a ticket. This project moves the decision out of the model: the agent holds only a short-lived token, the gateway checks every call, and Postgres itself filters the rows before anything reaches the model. Risky actions are not performed, only proposed, until a human approves them. Every call, allowed or denied, is written to an append-only audit log.
