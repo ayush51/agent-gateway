@@ -1,6 +1,6 @@
 # agent-gateway
 
-[![CI](https://github.com/ayush51/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush51/agent-gateway/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/ayush51/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush51/agent-gateway/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![agent-gateway MCP server](https://glama.ai/mcp/servers/ayush51/agent-gateway/badges/score.svg)](https://glama.ai/mcp/servers/ayush51/agent-gateway)
 
 A gateway that sits between an AI agent and the documents and tools it uses, so the agent can only see and do what the person it works for is allowed to.
 
