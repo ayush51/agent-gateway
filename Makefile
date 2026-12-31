@@ -1,4 +1,4 @@
-.PHONY: keys env up down reset test redteam evals demo bench load snapshot
+.PHONY: keys env up down reset test redteam evals demo record bench load snapshot
 
 # RS256 signing keys. Only the issuer is ever given the private one.
 keys:
@@ -36,6 +36,9 @@ evals:  # needs GEMINI_API_KEY; takes about four minutes
 
 demo:
 	uv run python -m scripts.demo
+
+record:  # docs/demo.gif from the real demo; needs vhs (brew install vhs) and the stack running
+	vhs docs/demo.tape
 
 bench:  # latency through the real HTTP gateway
 	uv run python -m scripts.bench

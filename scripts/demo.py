@@ -4,7 +4,9 @@ It plays the agent over HTTP with a bearer token per user, then plays the human 
 Run: make demo
 """
 
+import functools
 import sys
+import time
 
 import anyio
 import httpx2
@@ -27,8 +29,10 @@ AGENT = ("support-agent", os.environ["AGENT_CLIENT_SECRET"])
 APPROVER = ("approver-cli", os.environ["APPROVER_CLIENT_SECRET"])
 
 
+@functools.cache
 def token_for(user: str, scope: str = TOOLS, client=AGENT) -> str:
-    """What happens in real life: the person signs in, the application exchanges that for a token."""
+    """What happens in real life: the person signs in, the application exchanges that for a token.
+    Cached for the run, as a real agent keeps its token until it expires instead of signing in per call."""
     return auth.exchange(ISSUER, auth.login(ISSUER, user, PASSWORD), scope, *client)
 
 
@@ -44,7 +48,9 @@ async def agent(user: str, tool: str, args: dict) -> str:
 
 
 def step(n: int, title: str) -> None:
-    print(f"\n{n}. {title}")
+    if n:
+        time.sleep(float(os.environ.get("DEMO_PAUSE", "0")))  # make record sets this so each step can be read
+    print(f"\n{n}. {title}", flush=True)
 
 
 def titles(raw: str) -> str:

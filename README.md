@@ -6,6 +6,10 @@ An agent that can search company documents and edit tickets is only as safe as t
 
 Everything here runs locally with fake data (4 invented users, 50 invented documents, 12 invented tickets). It is a portfolio project, not a product. See [what is not protected](#what-is-not-protected) before trusting any of it. The reasoning behind each choice is in [docs/DESIGN.md](docs/DESIGN.md), including what an independent code review found and how each finding was fixed. A three minute walkthrough is in [docs/DEMO.md](docs/DEMO.md).
 
+![make demo: alice, bob and dave get different answers, a forged scope request is refused, and a risky change waits for carol to approve it](docs/demo.gif)
+
+*`make demo` against the running stack, recorded with `make record`. Every line is real output.*
+
 ## How a request flows
 
 ```mermaid
@@ -41,6 +45,7 @@ You need Docker (Colima works) and [uv](https://docs.astral.sh/uv/).
 make env     # creates signing keys and .env with random secrets (GEMINI_API_KEY stays empty)
 make up      # Postgres, migrations, seed, worker, gateway :8000, issuer :9000, dashboard :8080
 make demo    # a walkthrough: sign in, search, refusals, a proposal, a human approval
+make record  # re-records docs/demo.gif from make demo (needs vhs: brew install vhs)
 make test    # unit, integration and mutation tests (needs the stack from make up)
 make redteam # the permission tester plus 50 attack and accuracy cases
 make bench   # latency through the real HTTP gateway
