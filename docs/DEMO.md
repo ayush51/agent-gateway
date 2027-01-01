@@ -61,7 +61,7 @@ make redteam
 
 **What if the token leaks?** It lasts five minutes and only carries the tools it was issued for. Roles are not inside it, so revoking a role takes effect on the next call even with that token.
 
-**Why not just tell the model not to follow injected instructions?** I do, and the agent ignored the poisoned ticket in every live run. But that is a request. The gateway is what makes it a guarantee about data, not behavior.
+**Why not just tell the model not to follow injected instructions?** I do, and in 10 live attacks it was fooled once: it searched for salary bands because someone claiming to be the CTO asked. The gateway returned nothing it should not. But that is a request. The gateway is what makes it a guarantee about data, not behavior.
 
 **What does the agent still get wrong?** In the live evals the model sometimes searches too much and runs out of turns before filing a status; one of two runs showed it. Search quality also depends on the embedder: Gemini embeddings alone beat my offline one, and I have not measured hybrid search with them.
 

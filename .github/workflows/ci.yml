@@ -16,7 +16,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       # Actions are pinned to commits, not tags.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +51,12 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: uv run python -m evals.run
+      # About 100 model calls, so only when the workflow is started by hand.
+      - name: Prompt injection against the live model, with and without the agent's lock
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: uv run python -m evals.injection
       # Keep the agent's replies, so a failure can be read and not just counted.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -59,4 +65,5 @@ jobs:
           path: |
             reports/redteam.json
             evals/results.json
+            evals/injection_results.json
           if-no-files-found: ignore

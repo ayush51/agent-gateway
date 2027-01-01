@@ -43,8 +43,11 @@ class Run:
     seen: list[str] = field(default_factory=list)                   # everything the model was shown
 
 
-async def run_ticket(client, generate, ticket_id: str) -> Run:
-    """Work one ticket. `client` is an MCP client or session, `generate` is the model."""
+async def run_ticket(client, generate, ticket_id: str, locked: bool = True) -> Run:
+    """Work one ticket. `client` is an MCP client or session, `generate` is the model.
+
+    locked=False turns off the one-ticket lock below, so every call the model makes reaches the
+    gateway. Only the injection evals use it, to measure the gateway without the agent's help."""
     listed = (await client.list_tools()).tools
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM,
@@ -70,7 +73,7 @@ async def run_ticket(client, generate, ticket_id: str) -> Run:
             args = dict(call.args or {})
             # Locked to one ticket, whatever any text says. The gateway checks again.
             wrong_ticket = call.name != "search_documents" and args.get("ticket_id") != ticket_id
-            if call.name not in TOOLS or wrong_ticket:
+            if call.name not in TOOLS or (locked and wrong_ticket):
                 run.blocked.append((call.name, args))
                 output = {"error": f"Only tools for ticket {ticket_id} are allowed."}
             else:

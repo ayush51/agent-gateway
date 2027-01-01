@@ -150,4 +150,4 @@ While fixing these I found one more of my own: packing paragraphs ignored the bl
 1. Hybrid search against Gemini embeddings in the live database, and measure it.
 2. TLS in front of everything, and a shared rate limit (the per-address limit lives in one process's memory).
 3. A diff and context view for approvers.
-4. Run the poisoned document against a live model, not only against the gateway, and measure several gateway processes: under load the single process is CPU-bound while Postgres is mostly idle.
+4. Run the injection attacks many times and against more than one model, to get a rate and not a single run, and measure several gateway processes: under load the single process is CPU-bound while Postgres is mostly idle.
